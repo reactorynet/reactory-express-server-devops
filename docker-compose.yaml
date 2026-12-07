@@ -138,6 +138,11 @@ services:
     image: localhost/${REACTORY_CONFIG_ID:-reactory}/reactory-express-server:${BUILD_VERSION:-latest}
     pull_policy: never
     container_name: ${REACTORY_CONFIG_ID:-reactory}-express-server
+    # The image runs as the unprivileged `node` user. The folders mounted below
+    # belong to your host user, which rootless podman maps to root in the
+    # container, so compose runs the server as root unless
+    # REACTORY_CONTAINER_USER says otherwise (for example 1000:1000).
+    user: "${REACTORY_CONTAINER_USER:-0:0}"
     working_dir: /${REACTORY_CONFIG_ID:-reactory}/${REACTORY_CONFIG_ID:-reactory}-express-server
     command: bin/run-otel.sh
     ports:

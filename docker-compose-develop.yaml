@@ -141,6 +141,11 @@ services:
   reactory_express_server:
     image: localhost/reactory/reactory-express-server:latest
     container_name: reactory-express-server
+    # The image runs as the unprivileged `node` user. The folders mounted below
+    # belong to your host user, which rootless podman maps to root in the
+    # container, so compose runs the server as root unless
+    # REACTORY_CONTAINER_USER says otherwise (for example 1000:1000).
+    user: "${REACTORY_CONTAINER_USER:-0:0}"
     restart: unless-stopped
     ports:
       - '4000:4000'

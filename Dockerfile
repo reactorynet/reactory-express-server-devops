@@ -10,7 +10,13 @@ FROM ${NODE_BASE_IMAGE}
 
 # Some hardened base images end on a non-root user. Every step below installs
 # system packages or writes outside a home directory, so switch to root explicitly.
+# The image itself ends on RUN_AS_USER (below).
 USER root
+
+# The unprivileged user the server runs as. The official Node images provide
+# `node` (uid 1000, gid 1000); a base image without it must create a user and
+# pass its name here. It owns /reactory, so the server can write its data.
+ARG RUN_AS_USER=node
 
 ARG REACTORY_CONFIG_ID
 ARG REACTORY_ENV_ID
@@ -108,14 +114,16 @@ RUN corepack enable && \
 	tar -xvzf ${BUILD_TAR_FILE} > /dev/null 2>&1 && \
 	rm ${BUILD_TAR_FILE} && \
 	if [ -d "${WORKDIR_PATH}/data" ]; then \
-		echo "📦 Populating /reactory/reactory-data from build data..." && \
-		cp -r ${WORKDIR_PATH}/data/* /reactory/reactory-data/ && \
+		echo "📦 Moving the build data to /reactory/reactory-data..." && \
+		cp -r ${WORKDIR_PATH}/data/. /reactory/reactory-data/ && \
+		rm -rf ${WORKDIR_PATH}/data && \
 		chmod -R a+rX /reactory/reactory-data; \
 	fi && \
 	yarn workspaces focus --all --production && \
 	npm install -g env-cmd && \
 	yarn cache clean && \
-	rm -rf /tmp/*
+	rm -rf /tmp/* && \
+	chown -R ${RUN_AS_USER}:${RUN_AS_USER} /reactory
 
 # ── Playwright browser provisioning ───────────────────────────────────────────────────────────
 # The playwright npm package does NOT contain a browser. It pins one build per release and
@@ -185,3 +193,19 @@ RUN if [ -x node_modules/.bin/playwright ]; then \
 	else \
 		echo "launch gate SKIPPED (not passed): playwright is not installed in this core-only image"; \
 	fi
+
+# ── Runtime ───────────────────────────────────────────────────────────────────────────────────
+# Unprivileged from here on. Container policies reject images that run as root.
+USER ${RUN_AS_USER}
+
+# API_PORT (default 4000) and the Prometheus exporter (REACTORY_PROMETHEUS_EXPORTER_PORT, 9464)
+EXPOSE 4000 9464
+
+# The liveness route the server serves without authentication. Orchestrators that run their own
+# probes (Kubernetes) ignore this; `docker run` and compose use it.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+	CMD node -e "fetch('http://127.0.0.1:' + (process.env.API_PORT || 4000) + '/health/live').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+
+# bin/run.sh finds the compiled app/index.js in the working directory and starts it with the
+# environment it is given (and a .env file, if one is mounted).
+CMD ["bin/run.sh"]
